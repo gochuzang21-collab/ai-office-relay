@@ -1,0 +1,38 @@
+# Render Blueprint — 무료 웹 서비스 ($0/month)
+# 대시보드에서 New > Blueprint 로 이 저장소를 고르면 아래 설정으로 서비스가 만들어집니다.
+#
+# 주의: free 플랜은 15분간 요청이 없으면 잠들고, 다시 깨어날 때 첫 응답이 느립니다.
+#       /tmp 는 재시작·재배포 때 비워지므로 오래된 대화 기록은 남지 않습니다.
+#       (필요하면 README 의 "상태 백업" 절을 참고하세요.)
+services:
+  - type: web
+    name: ai-office-relay
+    runtime: python
+    plan: free            # $0/month
+    region: singapore
+    numInstances: 1
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      # 에이전트 공용 키 — Render 가 무작위로 만들어 줍니다. 값을 복사해 뮤즈·피클에 넣으세요.
+      - key: RELAY_SHARED_KEY
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      # 아래 3개는 배포할 때 직접 입력합니다 (대시보드 > Environment).
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: ALLOWED_EMAILS
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: STATE_FILE
+        value: /tmp/ai_office_relay_state.json
+      - key: RATE_LIMIT_PER_MIN
+        value: "60"
+      - key: SESSION_TTL_HOURS
+        value: "24"

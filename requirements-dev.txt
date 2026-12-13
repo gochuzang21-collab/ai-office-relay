@@ -1,0 +1,4 @@
+# 로컬 테스트용 개발 의존성
+-r requirements.txt
+pytest>=8.0
+httpx>=0.27
