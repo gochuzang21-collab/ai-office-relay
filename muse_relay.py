@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""뮤즈·피클용 릴레이 도우미.
+"""뮤즈·에리카·나주상회·똑똑이용 릴레이 도우미.
 
 릴레이 서버(ai-office-relay)와 이야기할 때 쓰는 작은 CLI입니다.
 표준 라이브러리만 쓰고, 주소와 키는 오직 환경변수에서만 읽습니다.
@@ -10,6 +10,8 @@
 사용 예
   python muse_relay.py signal
   python muse_relay.py pending --source web
+  python muse_relay.py pending --source najusanghoe      # 나주상회 차례
+  python muse_relay.py pending --source ddokddoki        # 똑똑이 차례
   python muse_relay.py reply --id 3f2a... --text "1턴: 기획 아이디어 ..."
   python muse_relay.py reply --id 3f2a... --text -      # 본문을 표준입력에서
   python muse_relay.py feed --limit 20
@@ -30,7 +32,14 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-LABELS = {"web": "비서실(사람)", "agent-room": "메타 뮤즈", "pickle": "피클 AI"}
+LABELS = {
+    "web": "비서실(사람)",
+    "agent-room": "뮤즈",
+    "pickle": "에리카",
+    "najusanghoe": "나주상회",
+    "ddokddoki": "똑똑이",
+}
+SOURCE_CHOICES = ["web", "agent-room", "pickle", "najusanghoe", "ddokddoki"]
 MAX_RETRIES = 3
 TIMEOUT = 20
 
@@ -223,7 +232,7 @@ def cmd_feed(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="AI 비서실 릴레이 도우미 (뮤즈·피클용)")
+    parser = argparse.ArgumentParser(description="AI 비서실 릴레이 도우미 (뮤즈·에리카·나주상회·똑똑이용)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_signal = sub.add_parser("signal", help="대기 중인 지시가 있는지 확인")
@@ -231,7 +240,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_signal.set_defaults(func=cmd_signal)
 
     p_pending = sub.add_parser("pending", help="대기 중인 지시 목록")
-    p_pending.add_argument("--source", choices=["web", "agent-room", "pickle"], help="출처로 거르기")
+    p_pending.add_argument(
+        "--source",
+        choices=SOURCE_CHOICES,
+        help="출처로 거르기 (web · agent-room · pickle · najusanghoe · ddokddoki)",
+    )
     p_pending.add_argument("--json", action="store_true", help="JSON으로 출력")
     p_pending.set_defaults(func=cmd_pending)
 

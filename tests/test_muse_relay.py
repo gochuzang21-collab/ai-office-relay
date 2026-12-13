@@ -1,4 +1,4 @@
-"""muse_relay.py (뮤즈·피클용 CLI) 테스트 — 429 재시도와 설정 확인."""
+"""muse_relay.py (뮤즈·에리카·나주상회·똑똑이용 CLI) 테스트 — 429 재시도와 설정 확인."""
 
 from __future__ import annotations
 
@@ -98,9 +98,30 @@ def test_pending_command_prints_item(env, capsys):
     env.setattr(muse_relay.urllib.request, "urlopen", fake_urlopen)
     assert muse_relay.main(["pending", "--source", "pickle"]) == 0
     out = capsys.readouterr().out
-    assert "피클 AI" in out
+    assert "에리카" in out
     assert "회의 2/4" in out
     assert "총 1건" in out
+
+
+def test_pending_accepts_najusanghoe_and_ddokddoki(env, capsys):
+    seen: list[str] = []
+
+    def fake_urlopen(request, timeout=None):
+        seen.append(request.full_url)
+        return FakeResponse(json.dumps({"ok": True, "count": 0, "items": []}).encode())
+
+    env.setattr(muse_relay.urllib.request, "urlopen", fake_urlopen)
+    assert muse_relay.main(["pending", "--source", "najusanghoe"]) == 0
+    assert "나주상회" in capsys.readouterr().out
+    assert muse_relay.main(["pending", "--source", "ddokddoki"]) == 0
+    assert "똑똑이" in capsys.readouterr().out
+    assert "source=najusanghoe" in seen[0]
+    assert "source=ddokddoki" in seen[1]
+
+
+def test_unknown_source_choice_is_rejected(env):
+    with pytest.raises(SystemExit):
+        muse_relay.build_parser().parse_args(["pending", "--source", "nobody"])
 
 
 def test_reply_command_reports_next_turn(env, capsys):
@@ -125,4 +146,29 @@ def test_reply_command_reports_next_turn(env, capsys):
     assert muse_relay.main(["reply", "--id", "abc", "--text", "1턴 답변"]) == 0
     out = capsys.readouterr().out
     assert "다음 턴 생성" in out
-    assert "피클 AI" in out
+    assert "에리카" in out
+
+
+def test_reply_reports_najusanghoe_next_turn(env, capsys):
+    def fake_urlopen(request, timeout=None):
+        payload = {
+            "ok": True,
+            "already_done": False,
+            "reason": "next-turn",
+            "item": {"id": "abc", "turn_index": 2, "max_turns": 4},
+            "next": {
+                "id": "ghi",
+                "source": "najusanghoe",
+                "meeting_id": "m1",
+                "turn_index": 3,
+                "max_turns": 4,
+                "turns_left": 1,
+            },
+        }
+        return FakeResponse(json.dumps(payload).encode())
+
+    env.setattr(muse_relay.urllib.request, "urlopen", fake_urlopen)
+    assert muse_relay.main(["reply", "--id", "abc", "--text", "2턴 답변"]) == 0
+    out = capsys.readouterr().out
+    assert "나주상회" in out
+    assert "회의 3/4" in out

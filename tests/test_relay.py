@@ -3,10 +3,12 @@
 매뉴얼의 점검 항목을 그대로 pytest 로 옮겼습니다.
   - 로그인: 유효 토큰 성공 / 비허용 이메일 403 / 무효 토큰 401
   - 키 인증: X-API-Key 성공 · 누락 401 · 오류 401
-  - 자동 회의 4턴: agent-room → pickle → agent-room → pickle, 마지막 turns_left=0
+  - 자동 회의 4턴: agent-room → pickle → najusanghoe → ddokddoki (4자 순환)
+  - 자동 회의 8턴: 같은 순환을 두 바퀴
   - 중복 /reply 시 다음 턴 재생성 금지
   - meeting_turns 범위 밖(0, 11) 422
   - 분당 요청 제한 429 + Retry-After
+  - pending?source=najusanghoe · ddokddoki 필터
 """
 
 from __future__ import annotations
@@ -238,28 +240,30 @@ def test_meeting_four_turns_full_flow(client, api):
     assert first["status"] == "pending"
 
     sources = [first["source"]]
-    turn_ids = [first["id"]]
+    answers = [
+        "뮤즈: 기획 아이디어",
+        "에리카: 실행 기능성 검토",
+        "나주상회: 매장 재고·발송 확인",
+        "똑똑이: 정리 메모",
+    ]
+    ring = ["agent-room", "pickle", "najusanghoe", "ddokddoki"]
 
-    answers = ["뮤즈: 기획 아이디어", "피클: 실행 기능성 검토", "뮤즈: 보완·카피", "피클: 정리 메모"]
     current = first
     for index in range(1, 4):
         result = reply(client, api, current["id"], answers[index - 1]).json()
         assert result["already_done"] is False
         nxt = result["next"]
         assert nxt is not None, f"{index}턴 답변 뒤 다음 턴이 없습니다"
-        expected_source = "pickle" if index % 2 == 1 else "agent-room"
-        turn_no = index + 1
-        assert nxt["source"] == expected_source
+        assert nxt["source"] == ring[index], f"{index + 1}턴 담당이 {nxt['source']} 입니다"
         assert nxt["meeting_id"] == meeting_id
         assert nxt["topic"] == topic
-        assert nxt["turn_index"] == turn_no
+        assert nxt["turn_index"] == index + 1
         assert nxt["max_turns"] == 4
-        assert nxt["turns_left"] == 4 - turn_no
+        assert nxt["turns_left"] == 4 - (index + 1)
         assert nxt["message"] == (
-            f"[자동 회의 {turn_no}/4] 주제: {topic}\n\n[상대 직전 답변]\n{answers[index - 1]}"
+            f"[자동 회의 {index + 1}/4] 주제: {topic}\n\n[상대 직전 답변]\n{answers[index - 1]}"
         )
         sources.append(nxt["source"])
-        turn_ids.append(nxt["id"])
         current = nxt
 
     # 마지막(4번째) 턴 답변 → 더 이상 다음 턴 없음
@@ -271,13 +275,49 @@ def test_meeting_four_turns_full_flow(client, api):
     assert final["item"]["reply"] == answers[3]
     assert final["item"]["replied_at"]
 
-    assert sources == ["agent-room", "pickle", "agent-room", "pickle"]
+    assert sources == ["agent-room", "pickle", "najusanghoe", "ddokddoki"]
 
     feed = client.get("/api/agent-chat/feed", headers=api).json()
     meeting_items = [item for item in feed["items"] if item["meeting_id"] == meeting_id]
     assert [item["turn_index"] for item in meeting_items] == [1, 2, 3, 4]
+    assert [item["source"] for item in meeting_items] == sources
     assert meeting_items[-1]["turns_left"] == 0
     assert feed["pending_count"] == 0
+
+
+def test_meeting_eight_turns_runs_two_full_cycles(client, api):
+    """8턴이면 네 사람 순환을 두 바퀴 돈다."""
+    topic = "뷰티 고객 20대에게 홍어 알리기"
+    first = send(client, api, topic, meeting_turns=8).json()["item"]
+    assert first["source"] == "agent-room"
+    assert first["turns_left"] == 7
+
+    ring = ["agent-room", "pickle", "najusanghoe", "ddokddoki"]
+    sources = [first["source"]]
+    current = first
+    for turn in range(2, 9):
+        result = reply(client, api, current["id"], f"{turn - 1}턴 답변").json()
+        nxt = result["next"]
+        assert nxt is not None, f"{turn - 1}턴 답변 뒤 다음 턴이 없습니다"
+        assert nxt["turn_index"] == turn
+        assert nxt["max_turns"] == 8
+        assert nxt["turns_left"] == 8 - turn
+        sources.append(nxt["source"])
+        current = nxt
+
+    final = reply(client, api, current["id"], "8턴 답변").json()
+    assert final["next"] is None
+    assert final["reason"] == "meeting-finished"
+    assert sources == ring + ring
+
+
+def test_next_meeting_source_helpers_wraps_ring():
+    assert relay.next_meeting_source("agent-room") == "pickle"
+    assert relay.next_meeting_source("pickle") == "najusanghoe"
+    assert relay.next_meeting_source("najusanghoe") == "ddokddoki"
+    assert relay.next_meeting_source("ddokddoki") == "agent-room"
+    assert relay.next_meeting_source("web") == "agent-room"
+    assert relay.next_meeting_source(None) == "agent-room"
 
 
 def test_duplicate_reply_does_not_create_another_turn(client, api):
@@ -368,14 +408,53 @@ def test_empty_message_is_422(client, api):
     assert send(client, api, "").status_code == 422
 
 
-def test_single_question_pickle_has_no_followup(client, api):
-    item = send(client, api, "피클에게 한 번만 묻기", source="pickle").json()["item"]
-    assert item["source"] == "pickle"
-    assert item["meeting_id"] is None
-    assert item["turns_left"] == 0
-    result = reply(client, api, item["id"], "피클의 답").json()
-    assert result["next"] is None
-    assert result["reason"] == "single-question"
+def test_single_question_to_each_participant_has_no_followup(client, api):
+    for source in ("pickle", "najusanghoe", "ddokddoki"):
+        item = send(client, api, f"{source}에게 한 번만 묻기", source=source).json()["item"]
+        assert item["source"] == source
+        assert item["meeting_id"] is None
+        assert item["turns_left"] == 0
+        result = reply(client, api, item["id"], "한 번 답").json()
+        assert result["next"] is None
+        assert result["reason"] == "single-question"
+
+
+def test_new_participants_can_be_targeted(client, api):
+    for source in ("najusanghoe", "ddokddoki"):
+        response = send(client, api, "지시", source=source)
+        assert response.status_code == 200, response.text
+        assert response.json()["item"]["source"] == source
+
+
+# ---------------------------------------------------------------------------
+# 신호 · 대기 · 완료 · 확인 · 피드
+# ---------------------------------------------------------------------------
+
+
+def test_pending_can_filter_najusanghoe_and_ddokddoki(client, api):
+    naju = send(client, api, "나주상회 차례", source="najusanghoe").json()["item"]
+    ddok = send(client, api, "똑똑이 차례", source="ddokddoki").json()["item"]
+    send(client, api, "뮤즈 차례", source="web")
+
+    for source, expected in (("najusanghoe", naju), ("ddokddoki", ddok)):
+        body = client.get(f"/api/muse-chat/pending?source={source}", headers=api).json()
+        assert body["count"] == 1, body
+        assert body["items"][0]["id"] == expected["id"]
+        assert body["items"][0]["source"] == source
+
+    both = client.get(
+        "/api/muse-chat/pending?source=najusanghoe,ddokddoki", headers=api
+    ).json()
+    assert {item["id"] for item in both["items"]} == {naju["id"], ddok["id"]}
+
+
+def test_meeting_turn_can_be_collected_by_its_own_source(client, api):
+    """회의 2턴은 에리카(pickle)가 pending?sources 로 집어 간다."""
+    first = send(client, api, "4자 회의 수거 테스트", meeting_turns=4).json()["item"]
+    second = reply(client, api, first["id"], "1턴 답").json()["next"]
+    body = client.get("/api/muse-chat/pending?source=pickle", headers=api).json()
+    assert [item["id"] for item in body["items"]] == [second["id"]]
+    assert body["items"][0]["turn_index"] == 2
 
 
 # ---------------------------------------------------------------------------

@@ -1,10 +1,11 @@
 """AI 비서실 릴레이 서버.
 
-피클 AI(비서실) · 메타 뮤즈 · 사람 사이의 지시/답변을 중계하는 아주 작은 FastAPI 서버입니다.
+사람(비서실)과 네 에이전트 — 뮤즈 · 에리카 · 나주상회 · 똑똑이 — 사이의 지시/답변을
+중계하는 아주 작은 FastAPI 서버입니다.
 무료 호스팅(Render free)을 전제로 상태는 JSON 파일 한 개에만 보관합니다.
 
 환경변수
-  RELAY_SHARED_KEY   * 필수. 에이전트(뮤즈·피클)가 쓰는 공용 키 (32자 이상 권장)
+  RELAY_SHARED_KEY   * 필수. 에이전트(뮤즈·에리카·나주상회·똑똑이)가 쓰는 공용 키 (32자 이상 권장)
   SESSION_SECRET       세션 토큰 서명 키 (없으면 RELAY_SHARED_KEY에서 파생)
   GOOGLE_CLIENT_ID     Google OAuth 웹 클라이언트 ID (ID 토큰 aud 검증)
   ALLOWED_EMAILS       쉼표 구분 허용 이메일. 비어 있으면 전원 거부(fail-closed)
@@ -37,7 +38,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-SOURCES = ("web", "agent-room", "pickle")
+SOURCES = ("web", "agent-room", "pickle", "najusanghoe", "ddokddoki")
+# 자동 회의는 이 네 사람이 순서대로 이어 답합니다. (web 은 사람 지시 전용이라 순환에 없음)
+MEETING_RING = ("agent-room", "pickle", "najusanghoe", "ddokddoki")
 MAX_TURNS = 10
 MIN_TURNS = 1
 DEFAULT_MAX_ITEMS = 100
@@ -128,6 +131,17 @@ def new_item(message: str, source: str, **extra: Any) -> dict[str, Any]:
     }
     item.update(extra)
     return item
+
+
+def next_meeting_source(current: str | None) -> str:
+    """회의에서 직전 턴의 출처 다음 차례를 돌려준다.
+
+    agent-room → pickle → najusanghoe → ddokddoki → agent-room …
+    순환에 없는 출처(web, 미지정)는 첫 사람(뮤즈)에게 넘긴다.
+    """
+    if current in MEETING_RING:
+        return MEETING_RING[(MEETING_RING.index(current) + 1) % len(MEETING_RING)]
+    return MEETING_RING[0]
 
 
 def protected(item: dict[str, Any]) -> bool:
@@ -402,7 +416,7 @@ class GoogleAuthRequest(BaseModel):
 
 class SendRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
-    source: Literal["web", "agent-room", "pickle"] = "web"
+    source: Literal["web", "agent-room", "pickle", "najusanghoe", "ddokddoki"] = "web"
     meeting_turns: int = Field(1, ge=MIN_TURNS, le=MAX_TURNS)
 
 
@@ -447,8 +461,8 @@ def create_app(
 
     application = FastAPI(
         title="AI 비서실 릴레이",
-        version="1.0.0",
-        description="피클 AI · 메타 뮤즈 · 사람 사이의 지시와 답변을 잇는 중계 서버",
+        version="1.1.0",
+        description="뮤즈 · 에리카 · 나주상회 · 똑똑이와 사람 사이의 지시와 답변을 잇는 중계 서버",
     )
 
     # --- 인증 -------------------------------------------------------------
@@ -650,11 +664,7 @@ def create_app(
                     if next_turn > max_turns or next_turn > MAX_TURNS:
                         reason = "turn-cap"  # ① 턴 상한
                     else:
-                        next_source = (
-                            "pickle"
-                            if item.get("source") in ("web", "agent-room")
-                            else "agent-room"
-                        )
+                        next_source = next_meeting_source(item.get("source"))
                         body = (
                             f"[자동 회의 {next_turn}/{max_turns}] 주제: {item.get('topic')}\n\n"
                             f"[상대 직전 답변]\n{reply_text}"

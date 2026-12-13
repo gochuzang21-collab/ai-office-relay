@@ -18,7 +18,7 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.6
-      # 에이전트 공용 키 — Render 가 무작위로 만들어 줍니다. 값을 복사해 뮤즈·피클에 넣으세요.
+      # 에이전트 공용 키 — Render 가 무작위로 만들어 줍니다. 값을 복사해 뮤즈·에리카·나주상회·똑똑이에 넣으세요.
       - key: RELAY_SHARED_KEY
         generateValue: true
       - key: SESSION_SECRET
